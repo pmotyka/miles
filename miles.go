@@ -6,6 +6,7 @@ import (
 	"encoding/csv"
 	"encoding/json"
 	"errors"
+	"flag"
 	"io"
 	"math"
 	"net/http"
@@ -24,6 +25,11 @@ import (
 var log = logrus.New()
 
 func main() {
+
+	// Capture the command line argument --force-refresh
+	forceRefresh := flag.Bool("force-refresh", false, "Force refresh the data from Peloton and Strava")
+	flag.Parse()
+
 	// Load environment variables
 	if err := godotenv.Load(); err != nil {
 		log.Fatal("Error loading .env file")
@@ -31,11 +37,11 @@ func main() {
 
 	log.Info("Starting the main function")
 	filename := "activities.csv"
-	if isFileOlderThan24Hours(filename) {
-		log.Info("The file activities.csv is older than 24 hours, refreshing data from Peloton.")
+	if *forceRefresh || isFileOlderThan24Hours(filename) {
+		log.Info("The file activities.csv is older than 24 hours or force refresh is enabled, refreshing data from Peloton.")
 		callPelotonAPI(filename)
 	} else {
-		log.Info("The file activities.csv is not older than 24 hours, not refreshing data from Peloton.")
+		log.Info("The file activities.csv is not older than 24 hours and force refresh is not enabled, not refreshing data from Peloton.")
 	}
 
 	pelotonMiles, _, err := summarizePelotonDistance(filename)
@@ -51,7 +57,9 @@ func main() {
 	}
 
 	generateJSONStructure(pelotonMiles, stravaMiles)
-	if err := uploadFileToGCS("miles.json", "pmotyka-stuff"); err != nil {
+	googleStorageBucket := os.Getenv("GOOGLE_STORAGE_BUCKET")
+	tidbytOutputFile := os.Getenv("TIDBYT_OUTPUT_FILE")
+	if err := uploadFileToGCS(tidbytOutputFile, googleStorageBucket); err != nil {
 		log.Error("Error uploading file to GCS:", err)
 	}
 }
@@ -75,13 +83,13 @@ func summarizePelotonDistance(filename string) (float64, float64, error) {
 	timestampIndex := findColumnIndex(headers, "Workout Timestamp")
 	if timestampIndex == -1 {
 		log.Error("Workout Timestamp column not found")
-		return 0, 0, errors.New("Workout Timestamp column not found")
+		return 0, 0, errors.New("workout timestamp column not found")
 	}
 
 	distanceIndex := findColumnIndex(headers, "Distance (mi)")
 	if distanceIndex == -1 {
 		log.Error("Distance (mi) column not found")
-		return 0, 0, errors.New("Distance (mi) column not found")
+		return 0, 0, errors.New("distance (mi) column not found")
 	}
 
 	var totalDistance float64
@@ -260,17 +268,17 @@ func generateJSONStructure(pelotonMiles float64, stravaMiles float64) {
 		"title_text":  "Bike Miles",
 		"data": []map[string]string{
 			{
-				"title": "Peloton:",
+				"title": "Peloton",
 				"value": strconv.FormatFloat(pelotonMiles, 'f', 2, 64),
 				"color": "FF0000",
 			},
 			{
-				"title": "Strava:",
+				"title": "Strava",
 				"value": strconv.FormatFloat(stravaMiles, 'f', 2, 64),
 				"color": "FFA500",
 			},
 			{
-				"title": "Total:",
+				"title": "Total",
 				"value": strconv.FormatFloat(pelotonMiles+stravaMiles, 'f', 2, 64),
 				"color": "66FF00",
 			},
