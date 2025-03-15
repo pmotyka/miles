@@ -24,9 +24,8 @@ import (
 var log = logrus.New()
 
 func main() {
-	// read data from the environment
-	err := godotenv.Load()
-	if err != nil {
+	// Load environment variables
+	if err := godotenv.Load(); err != nil {
 		log.Fatal("Error loading .env file")
 	}
 
@@ -38,6 +37,7 @@ func main() {
 	} else {
 		log.Info("The file activities.csv is not older than 24 hours, not refreshing data from Peloton.")
 	}
+
 	pelotonMiles, _, err := summarizePelotonDistance(filename)
 	if err != nil {
 		log.Error("Error summarizing Peloton distance:", err)
@@ -51,7 +51,9 @@ func main() {
 	}
 
 	generateJSONStructure(pelotonMiles, stravaMiles)
-	uploadFileToGCS("miles.json", "pmotyka-stuff")
+	if err := uploadFileToGCS("miles.json", "pmotyka-stuff"); err != nil {
+		log.Error("Error uploading file to GCS:", err)
+	}
 }
 
 // summarizePelotonDistance reads the CSV file and summarizes the Distance column
@@ -70,18 +72,16 @@ func summarizePelotonDistance(filename string) (float64, float64, error) {
 		return 0, 0, err
 	}
 
-	// Find the index of the Workout Timestamp column
 	timestampIndex := findColumnIndex(headers, "Workout Timestamp")
 	if timestampIndex == -1 {
 		log.Error("Workout Timestamp column not found")
-		return 0, 0, err
+		return 0, 0, errors.New("Workout Timestamp column not found")
 	}
 
-	// Find the index of the Distance (mi) column
 	distanceIndex := findColumnIndex(headers, "Distance (mi)")
 	if distanceIndex == -1 {
 		log.Error("Distance (mi) column not found")
-		return 0, 0, err
+		return 0, 0, errors.New("Distance (mi) column not found")
 	}
 
 	var totalDistance float64
@@ -114,7 +114,7 @@ func summarizePelotonDistance(filename string) (float64, float64, error) {
 	result := map[string]float64{}
 	result["pelotonMiles"] = math.Round(totalDistance*100) / 100
 
-	return result["pelotonMiles"], 0, err
+	return result["pelotonMiles"], 0, nil
 }
 
 // callStravaAPI calls the Strava List Athlete Activities API and returns the total distance
@@ -128,9 +128,9 @@ func callStravaAPI() (float64, error) {
 	STRAVA_REFRESH_TOKEN := os.Getenv("STRAVA_REFRESH_TOKEN")
 	STRAVA_OAUTH_BASE := os.Getenv("STRAVA_OAUTH_BASE")
 
-	strava_url := STRAVA_API_BASE + STRAVA_API_PATH
+	stravaURL := STRAVA_API_BASE + STRAVA_API_PATH
 
-	// Get a few access token using the refresh token
+	// Get a new access token using the refresh token
 	data := url.Values{}
 	data.Set("client_id", STRAVA_CLIENT_ID)
 	data.Set("client_secret", STRAVA_CLIENT_SECRET)
@@ -151,18 +151,17 @@ func callStravaAPI() (float64, error) {
 	defer resp.Body.Close()
 
 	var res map[string]interface{}
-	err = json.NewDecoder(resp.Body).Decode(&res)
-	if err != nil {
+	if err := json.NewDecoder(resp.Body).Decode(&res); err != nil {
 		return 0, err
 	}
 	accessToken, ok := res["access_token"].(string)
 	if !ok || accessToken == "" {
 		log.Error("Access token is missing or invalid")
-		return 0, err
+		return 0, errors.New("access token is missing or invalid")
 	}
 
 	// Create a new request
-	req, err = http.NewRequest("GET", strava_url, nil)
+	req, err = http.NewRequest("GET", stravaURL, nil)
 	if err != nil {
 		log.Error("Error creating the request:", err)
 		return 0, err
@@ -172,7 +171,6 @@ func callStravaAPI() (float64, error) {
 	req.Header.Add("Authorization", "Bearer "+accessToken)
 
 	// Make the request
-	client = &http.Client{}
 	resp, err = client.Do(req)
 	if err != nil {
 		log.Error("Error calling the Strava API:", err)
@@ -188,8 +186,7 @@ func callStravaAPI() (float64, error) {
 
 	// Parse the JSON response
 	var responseData map[string]interface{}
-	err = json.Unmarshal(body, &responseData)
-	if err != nil {
+	if err := json.Unmarshal(body, &responseData); err != nil {
 		log.Error("Error unmarshalling JSON:", err)
 		return 0, err
 	}
@@ -201,6 +198,7 @@ func callStravaAPI() (float64, error) {
 		log.Error("Error extracting total distance using jsonpath:", err)
 		return 0, err
 	}
+
 	// Convert total distance from meters to miles
 	totalDistanceMiles := totalDistance.(float64) * 0.000621371
 	return totalDistanceMiles, nil
@@ -208,7 +206,6 @@ func callStravaAPI() (float64, error) {
 
 // callPelotonAPI calls the Peloton API to get activities data and saves it as a CSV file
 func callPelotonAPI(filename string) {
-
 	log.Info("Calling the Peloton API")
 
 	PELOTON_API_BASE := os.Getenv("PELOTON_API_BASE")
@@ -247,8 +244,7 @@ func callPelotonAPI(filename string) {
 	}
 
 	// Write the response body to a file
-	err = os.WriteFile(filename, body, 0644)
-	if err != nil {
+	if err := os.WriteFile(filename, body, 0644); err != nil {
 		log.Error("Error writing to file:", err)
 		return
 	}
@@ -289,10 +285,8 @@ func generateJSONStructure(pelotonMiles float64, stravaMiles float64) {
 
 	log.Infof("Generated JSON Structure: %s", resultJSON)
 
-	err = os.WriteFile("miles.json", resultJSON, 0644)
-	if err != nil {
+	if err := os.WriteFile("miles.json", resultJSON, 0644); err != nil {
 		log.Error("Error writing JSON to file:", err)
-		return
 	}
 }
 

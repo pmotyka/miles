@@ -31,3 +31,6 @@ google_cloud.json
 activities.csv
 miles.json
 miles
+
+# vscode files
+.vscode
