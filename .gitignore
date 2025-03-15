@@ -23,3 +23,11 @@ go.work.sum
 
 # env file
 .env
+
+# credential file
+google_cloud.json
+
+# output files
+activities.csv
+miles.json
+miles

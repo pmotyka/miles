@@ -1,0 +1,356 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/csv"
+	"encoding/json"
+	"errors"
+	"io"
+	"math"
+	"net/http"
+	"net/url"
+	"os"
+	"strconv"
+	"time"
+
+	"cloud.google.com/go/storage"
+	"github.com/joho/godotenv"
+	"github.com/oliveagle/jsonpath"
+	"github.com/sirupsen/logrus"
+)
+
+// Initialize the logger
+var log = logrus.New()
+
+func main() {
+	// read data from the environment
+	err := godotenv.Load()
+	if err != nil {
+		log.Fatal("Error loading .env file")
+	}
+
+	log.Info("Starting the main function")
+	filename := "activities.csv"
+	if isFileOlderThan24Hours(filename) {
+		log.Info("The file activities.csv is older than 24 hours, refreshing data from Peloton.")
+		callPelotonAPI(filename)
+	} else {
+		log.Info("The file activities.csv is not older than 24 hours, not refreshing data from Peloton.")
+	}
+	pelotonMiles, _, err := summarizePelotonDistance(filename)
+	if err != nil {
+		log.Error("Error summarizing Peloton distance:", err)
+		return
+	}
+
+	stravaMiles, err := callStravaAPI()
+	if err != nil {
+		log.Error("Error calling Strava API:", err)
+		return
+	}
+
+	generateJSONStructure(pelotonMiles, stravaMiles)
+	uploadFileToGCS("miles.json", "pmotyka-stuff")
+}
+
+// summarizePelotonDistance reads the CSV file and summarizes the Distance column
+func summarizePelotonDistance(filename string) (float64, float64, error) {
+	file, err := os.Open(filename)
+	if err != nil {
+		log.Error("Error opening the file:", err)
+		return 0, 0, err
+	}
+	defer file.Close()
+
+	reader := csv.NewReader(file)
+	headers, err := reader.Read()
+	if err != nil {
+		log.Error("Error reading the CSV file:", err)
+		return 0, 0, err
+	}
+
+	// Find the index of the Workout Timestamp column
+	timestampIndex := findColumnIndex(headers, "Workout Timestamp")
+	if timestampIndex == -1 {
+		log.Error("Workout Timestamp column not found")
+		return 0, 0, err
+	}
+
+	// Find the index of the Distance (mi) column
+	distanceIndex := findColumnIndex(headers, "Distance (mi)")
+	if distanceIndex == -1 {
+		log.Error("Distance (mi) column not found")
+		return 0, 0, err
+	}
+
+	var totalDistance float64
+	var count int
+	currentYear := strconv.Itoa(time.Now().Year())
+
+	for {
+		record, err := reader.Read()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			log.Error("Error reading the CSV file:", err)
+			return 0, 0, err
+		}
+
+		if len(record[timestampIndex]) >= 4 && record[timestampIndex][:4] == currentYear {
+			if record[distanceIndex] != "" {
+				distance, err := strconv.ParseFloat(record[distanceIndex], 64)
+				if err != nil {
+					log.Error("Error parsing distance:", err)
+					continue
+				}
+				totalDistance += distance
+				count++
+			}
+		}
+	}
+
+	result := map[string]float64{}
+	result["pelotonMiles"] = math.Round(totalDistance*100) / 100
+
+	return result["pelotonMiles"], 0, err
+}
+
+// callStravaAPI calls the Strava List Athlete Activities API and returns the total distance
+func callStravaAPI() (float64, error) {
+	log.Info("Calling the Strava API")
+
+	STRAVA_API_BASE := os.Getenv("STRAVA_API_BASE")
+	STRAVA_API_PATH := os.Getenv("STRAVA_API_PATH")
+	STRAVA_CLIENT_ID := os.Getenv("STRAVA_CLIENT_ID")
+	STRAVA_CLIENT_SECRET := os.Getenv("STRAVA_CLIENT_SECRET")
+	STRAVA_REFRESH_TOKEN := os.Getenv("STRAVA_REFRESH_TOKEN")
+	STRAVA_OAUTH_BASE := os.Getenv("STRAVA_OAUTH_BASE")
+
+	strava_url := STRAVA_API_BASE + STRAVA_API_PATH
+
+	// Get a few access token using the refresh token
+	data := url.Values{}
+	data.Set("client_id", STRAVA_CLIENT_ID)
+	data.Set("client_secret", STRAVA_CLIENT_SECRET)
+	data.Set("grant_type", "refresh_token")
+	data.Set("refresh_token", STRAVA_REFRESH_TOKEN)
+
+	req, err := http.NewRequest("POST", STRAVA_OAUTH_BASE, bytes.NewBufferString(data.Encode()))
+	if err != nil {
+		return 0, err
+	}
+	req.Header.Add("Content-Type", "application/x-www-form-urlencoded")
+
+	client := &http.Client{}
+	resp, err := client.Do(req)
+	if err != nil {
+		return 0, err
+	}
+	defer resp.Body.Close()
+
+	var res map[string]interface{}
+	err = json.NewDecoder(resp.Body).Decode(&res)
+	if err != nil {
+		return 0, err
+	}
+	accessToken, ok := res["access_token"].(string)
+	if !ok || accessToken == "" {
+		log.Error("Access token is missing or invalid")
+		return 0, err
+	}
+
+	// Create a new request
+	req, err = http.NewRequest("GET", strava_url, nil)
+	if err != nil {
+		log.Error("Error creating the request:", err)
+		return 0, err
+	}
+
+	// Add the authorization header
+	req.Header.Add("Authorization", "Bearer "+accessToken)
+
+	// Make the request
+	client = &http.Client{}
+	resp, err = client.Do(req)
+	if err != nil {
+		log.Error("Error calling the Strava API:", err)
+		return 0, err
+	}
+	defer resp.Body.Close()
+
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		log.Error("Error reading the response body:", err)
+		return 0, err
+	}
+
+	// Parse the JSON response
+	var responseData map[string]interface{}
+	err = json.Unmarshal(body, &responseData)
+	if err != nil {
+		log.Error("Error unmarshalling JSON:", err)
+		return 0, err
+	}
+
+	// Extract the total distance using jsonpath
+	totalDistancePath := "$.ytd_ride_totals.distance"
+	totalDistance, err := jsonpath.JsonPathLookup(responseData, totalDistancePath)
+	if err != nil {
+		log.Error("Error extracting total distance using jsonpath:", err)
+		return 0, err
+	}
+	// Convert total distance from meters to miles
+	totalDistanceMiles := totalDistance.(float64) * 0.000621371
+	return totalDistanceMiles, nil
+}
+
+// callPelotonAPI calls the Peloton API to get activities data and saves it as a CSV file
+func callPelotonAPI(filename string) {
+
+	log.Info("Calling the Peloton API")
+
+	PELOTON_API_BASE := os.Getenv("PELOTON_API_BASE")
+	PELOTON_USER_ID := os.Getenv("PELOTON_USER_ID")
+	PELOTON_SESSION_ID := os.Getenv("PELOTON_SESSION_ID")
+	PELOTON_TIMEZONE := os.Getenv("PELOTON_TIMEZONE")
+	PELOTON_PLATFORM := os.Getenv("PELOTON_PLATFORM")
+	PELOTON_API_PATH := os.Getenv("PELOTON_API_PATH")
+
+	url := PELOTON_API_BASE + PELOTON_USER_ID + PELOTON_API_PATH + PELOTON_TIMEZONE
+
+	// Create a new request
+	req, err := http.NewRequest("GET", url, nil)
+	if err != nil {
+		log.Error("Error creating the request:", err)
+		return
+	}
+
+	// Add the headers
+	req.Header.Add("platform", PELOTON_PLATFORM)
+	req.Header.Add("cookie", "peloton_session_id="+PELOTON_SESSION_ID)
+
+	// Make the request
+	client := &http.Client{}
+	resp, err := client.Do(req)
+	if err != nil {
+		log.Error("Error calling the Peloton API:", err)
+		return
+	}
+	defer resp.Body.Close()
+
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		log.Error("Error reading the response body:", err)
+		return
+	}
+
+	// Write the response body to a file
+	err = os.WriteFile(filename, body, 0644)
+	if err != nil {
+		log.Error("Error writing to file:", err)
+		return
+	}
+
+	log.Infof("Activities data saved to %s", filename)
+}
+
+// generateJSONStructure creates the specified JSON structure
+func generateJSONStructure(pelotonMiles float64, stravaMiles float64) {
+	data := map[string]interface{}{
+		"feed_url":    "https://storage.googleapis.com/pmotyka-stuff/miles.json",
+		"title_image": "https://storage.googleapis.com/pmotyka-stuff/bike.png",
+		"title_text":  "Bike Miles",
+		"data": []map[string]string{
+			{
+				"title": "Peloton:",
+				"value": strconv.FormatFloat(pelotonMiles, 'f', 2, 64),
+				"color": "FF0000",
+			},
+			{
+				"title": "Strava:",
+				"value": strconv.FormatFloat(stravaMiles, 'f', 2, 64),
+				"color": "FFA500",
+			},
+			{
+				"title": "Total:",
+				"value": strconv.FormatFloat(pelotonMiles+stravaMiles, 'f', 2, 64),
+				"color": "66FF00",
+			},
+		},
+	}
+
+	resultJSON, err := json.MarshalIndent(data, "", "  ")
+	if err != nil {
+		log.Error("Error marshalling JSON:", err)
+		return
+	}
+
+	log.Infof("Generated JSON Structure: %s", resultJSON)
+
+	err = os.WriteFile("miles.json", resultJSON, 0644)
+	if err != nil {
+		log.Error("Error writing JSON to file:", err)
+		return
+	}
+}
+
+// isFileOlderThan24Hours checks if the file is older than 24 hours
+func isFileOlderThan24Hours(filename string) bool {
+	info, err := os.Stat(filename)
+	if err != nil {
+		log.Error("Error stating the file:", err)
+		return true
+	}
+
+	modTime := info.ModTime()
+	return time.Since(modTime) > 24*time.Hour
+}
+
+// findColumnIndex finds the index of a column in the CSV headers
+func findColumnIndex(headers []string, columnName string) int {
+	for i, header := range headers {
+		if header == columnName {
+			return i
+		}
+	}
+	return -1
+}
+
+// uploadFileToGCS uploads a file to Google Cloud Storage
+func uploadFileToGCS(filename string, bucketName string) error {
+	// Set up Google Cloud Storage authentication
+	credentialsFile := os.Getenv("GOOGLE_APPLICATION_CREDENTIALS")
+	if credentialsFile == "" {
+		log.Error("GOOGLE_APPLICATION_CREDENTIALS environment variable is not set")
+		return errors.New("missing Google Cloud credentials")
+	}
+	ctx := context.Background()
+	client, err := storage.NewClient(ctx)
+	if err != nil {
+		log.Error("Failed to create client:", err)
+		return err
+	}
+	defer client.Close()
+
+	f, err := os.Open(filename)
+	if err != nil {
+		log.Error("Failed to open file:", err)
+		return err
+	}
+	defer f.Close()
+
+	wc := client.Bucket(bucketName).Object(filename).NewWriter(ctx)
+	if _, err = io.Copy(wc, f); err != nil {
+		log.Error("Failed to copy file to bucket:", err)
+		return err
+	}
+	if err := wc.Close(); err != nil {
+		log.Error("Failed to close writer:", err)
+		return err
+	}
+
+	log.Infof("File %s uploaded to bucket %s", filename, bucketName)
+	return nil
+}

@@ -1,0 +1,6 @@
+graph TD
+    A[Golang Program] -->|Calls| B[Strava API]
+    A -->|Calls| C[Peloton API]
+    A -->|Generates| D[Output JSON File]
+    D -->|Stores| E[Google Cloud Storage]
+    E -->|Read by| F[Tidbyt]
