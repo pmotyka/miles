@@ -43,7 +43,7 @@ func main() {
 		log.Infof("The file %s is not older than 24 hours and force refresh is not enabled, not refreshing data from Peloton.", pelotonOutputFile)
 	}
 
-	pelotonMiles, _, err := summarizePelotonDistance(pelotonOutputFile)
+	pelotonMiles, err := summarizePelotonDistance(pelotonOutputFile)
 	if err != nil {
 		log.Error("Error summarizing Peloton distance:", err)
 		return
@@ -199,11 +199,11 @@ func callStravaAPI() (float64, error) {
 }
 
 // summarizePelotonDistance reads the CSV file and summarizes the Distance column
-func summarizePelotonDistance(pelotonOutputFile string) (float64, float64, error) {
+func summarizePelotonDistance(pelotonOutputFile string) (float64, error) {
 	file, err := os.Open(pelotonOutputFile)
 	if err != nil {
 		log.Error("Error opening the file:", err)
-		return 0, 0, err
+		return 0, err
 	}
 	defer file.Close()
 
@@ -211,19 +211,19 @@ func summarizePelotonDistance(pelotonOutputFile string) (float64, float64, error
 	headers, err := reader.Read()
 	if err != nil {
 		log.Error("Error reading the CSV file:", err)
-		return 0, 0, err
+		return 0, err
 	}
 
 	timestampIndex := findColumnIndex(headers, "Workout Timestamp")
 	if timestampIndex == -1 {
 		log.Error("Workout Timestamp column not found")
-		return 0, 0, errors.New("workout timestamp column not found")
+		return 0, errors.New("workout timestamp column not found")
 	}
 
 	distanceIndex := findColumnIndex(headers, "Distance (mi)")
 	if distanceIndex == -1 {
 		log.Error("Distance (mi) column not found")
-		return 0, 0, errors.New("distance (mi) column not found")
+		return 0, errors.New("distance (mi) column not found")
 	}
 
 	var totalDistance float64
@@ -237,7 +237,7 @@ func summarizePelotonDistance(pelotonOutputFile string) (float64, float64, error
 		}
 		if err != nil {
 			log.Error("Error reading the CSV file:", err)
-			return 0, 0, err
+			return 0, err
 		}
 
 		if len(record[timestampIndex]) >= 4 && record[timestampIndex][:4] == currentYear {
@@ -256,7 +256,7 @@ func summarizePelotonDistance(pelotonOutputFile string) (float64, float64, error
 	result := map[string]float64{}
 	result["pelotonMiles"] = math.Round(totalDistance*100) / 100
 
-	return result["pelotonMiles"], 0, nil
+	return result["pelotonMiles"], nil
 }
 
 // generateTidbytJson creates the specified JSON structure
