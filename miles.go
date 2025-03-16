@@ -25,8 +25,9 @@ import (
 var log = logrus.New()
 
 func main() {
+	log.Info("Starting the main function")
 	// Capture the command line argument --force-refresh
-	forceRefresh := flag.Bool("force-refresh", false, "Force refresh the data from Peloton and Strava")
+	forceRefresh := flag.Bool("force-refresh", false, "Force refresh the data from Peloton and Strava.")
 	flag.Parse()
 
 	// Load environment variables
@@ -34,7 +35,6 @@ func main() {
 		log.Fatal("Error loading .env file")
 	}
 
-	log.Info("Starting the main function")
 	pelotonOutputFile := os.Getenv("PELOTON_OUTPUT_FILE")
 	if *forceRefresh || isFileOlderThan24Hours(pelotonOutputFile) {
 		log.Infof("The file %s older than 24 hours or force refresh is enabled, refreshing data from Peloton.", pelotonOutputFile)
@@ -55,7 +55,7 @@ func main() {
 		return
 	}
 
-	generateJSONStructure(pelotonMiles, stravaMiles)
+	generateTidbytJson(pelotonMiles, stravaMiles)
 	googleStorageBucket := os.Getenv("GOOGLE_STORAGE_BUCKET")
 	tidbytOutputFile := os.Getenv("TIDBYT_OUTPUT_FILE")
 	if err := uploadFileToGCS(tidbytOutputFile, googleStorageBucket); err != nil {
@@ -65,7 +65,7 @@ func main() {
 
 // callPelotonAPI calls the Peloton API to get activities data and saves it as a CSV file
 func callPelotonAPI(pelotonOutputFile string) {
-	log.Info("Calling the Peloton API")
+	log.Info("Calling the Peloton API.")
 
 	pelotonAPIBase := os.Getenv("PELOTON_API_BASE")
 	pelotonUserID := os.Getenv("PELOTON_USER_ID")
@@ -108,12 +108,12 @@ func callPelotonAPI(pelotonOutputFile string) {
 		return
 	}
 
-	log.Infof("Activities data saved to %s", pelotonOutputFile)
+	log.Infof("Activities data saved to %s.", pelotonOutputFile)
 }
 
 // callStravaAPI calls the Strava List Athlete Activities API and returns the total distance
 func callStravaAPI() (float64, error) {
-	log.Info("Calling the Strava API")
+	log.Info("Calling the Strava API.")
 
 	stravaAPIBase := os.Getenv("STRAVA_API_BASE")
 	stravaAPIPath := os.Getenv("STRAVA_API_PATH")
@@ -150,7 +150,7 @@ func callStravaAPI() (float64, error) {
 	}
 	accessToken, ok := res["access_token"].(string)
 	if !ok || accessToken == "" {
-		log.Error("Access token is missing or invalid")
+		log.Error("Access token is missing or invalid.")
 		return 0, errors.New("access token is missing or invalid")
 	}
 
@@ -259,9 +259,10 @@ func summarizePelotonDistance(pelotonOutputFile string) (float64, float64, error
 	return result["pelotonMiles"], 0, nil
 }
 
-// generateJSONStructure creates the specified JSON structure
-func generateJSONStructure(pelotonMiles float64, stravaMiles float64) {
+// generateTidbytJson creates the specified JSON structure
+func generateTidbytJson(pelotonMiles float64, stravaMiles float64) {
 	googleStorageBucket := os.Getenv("GOOGLE_STORAGE_BUCKET")
+	tidbytOutputFile := os.Getenv("TIDBYT_OUTPUT_FILE")
 	data := map[string]interface{}{
 		"feed_url":    "https://storage.googleapis.com/" + googleStorageBucket + "/miles.json",
 		"title_image": "https://storage.googleapis.com/" + googleStorageBucket + "/bike.png",
@@ -291,9 +292,9 @@ func generateJSONStructure(pelotonMiles float64, stravaMiles float64) {
 		return
 	}
 
-	log.Infof("Generated JSON Structure: %s", resultJSON)
+	log.Infof("Generated Tidbyt JSON: %s", resultJSON)
 
-	if err := os.WriteFile("miles.json", resultJSON, 0644); err != nil {
+	if err := os.WriteFile(tidbytOutputFile, resultJSON, 0644); err != nil {
 		log.Error("Error writing JSON to file:", err)
 	}
 }
@@ -303,7 +304,7 @@ func uploadFileToGCS(filename string, bucketName string) error {
 	// Set up Google Cloud Storage authentication
 	credentialsFile := os.Getenv("GOOGLE_APPLICATION_CREDENTIALS")
 	if credentialsFile == "" {
-		log.Error("GOOGLE_APPLICATION_CREDENTIALS environment variable is not set")
+		log.Error("GOOGLE_APPLICATION_CREDENTIALS environment variable is not set.")
 		return errors.New("missing Google Cloud credentials")
 	}
 	ctx := context.Background()
@@ -331,7 +332,7 @@ func uploadFileToGCS(filename string, bucketName string) error {
 		return err
 	}
 
-	log.Infof("File %s uploaded to bucket %s", filename, bucketName)
+	log.Infof("File %s uploaded to bucket %s.", filename, bucketName)
 	return nil
 }
 
