@@ -263,6 +263,7 @@ func summarizePelotonDistance(pelotonOutputFile string) (float64, error) {
 func generateTidbytJson(pelotonMiles float64, stravaMiles float64) {
 	googleStorageBucket := os.Getenv("GOOGLE_STORAGE_BUCKET")
 	tidbytOutputFile := os.Getenv("TIDBYT_OUTPUT_FILE")
+	totalMiles := pelotonMiles + stravaMiles
 	data := map[string]interface{}{
 		"feed_url":    "https://storage.googleapis.com/" + googleStorageBucket + "/miles.json",
 		"title_image": "https://storage.googleapis.com/" + googleStorageBucket + "/bike.png",
@@ -270,17 +271,17 @@ func generateTidbytJson(pelotonMiles float64, stravaMiles float64) {
 		"data": []map[string]string{
 			{
 				"title": "Peloton",
-				"value": strconv.FormatFloat(pelotonMiles, 'f', 2, 64),
+				"value": strconv.Itoa(int(math.Round(pelotonMiles))) + "-" + strconv.Itoa(int(math.Round((pelotonMiles/totalMiles)*100))) + "%",
 				"color": "FF0000",
 			},
 			{
 				"title": "Strava",
-				"value": strconv.FormatFloat(stravaMiles, 'f', 2, 64),
+				"value": strconv.Itoa(int(math.Round(stravaMiles))) + "-" + strconv.Itoa(int(math.Round((stravaMiles/totalMiles)*100))) + "%",
 				"color": "FFA500",
 			},
 			{
 				"title": "Total",
-				"value": strconv.FormatFloat(pelotonMiles+stravaMiles, 'f', 2, 64),
+				"value": strconv.Itoa(int(math.Round(totalMiles))),
 				"color": "66FF00",
 			},
 		},
