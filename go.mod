@@ -11,6 +11,7 @@ require (
 	cloud.google.com/go/auth/oauth2adapt v0.2.7 // indirect
 	cloud.google.com/go/compute/metadata v0.6.0 // indirect
 	cloud.google.com/go/iam v1.4.1 // indirect
+	cloud.google.com/go/longrunning v0.6.5 // indirect
 	cloud.google.com/go/monitoring v1.24.0 // indirect
 	github.com/GoogleCloudPlatform/opentelemetry-operations-go/detectors/gcp v1.25.0 // indirect
 	github.com/GoogleCloudPlatform/opentelemetry-operations-go/exporter/metric v0.51.0 // indirect
@@ -50,6 +51,7 @@ require (
 )
 
 require (
+	cloud.google.com/go/logging v1.13.0
 	cloud.google.com/go/storage v1.51.0
 	github.com/joho/godotenv v1.5.1
 	github.com/oliveagle/jsonpath v0.0.0-20180606110733-2e52cf6e6852

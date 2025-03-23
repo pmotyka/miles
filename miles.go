@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"time"
 
+	"cloud.google.com/go/logging"
 	"cloud.google.com/go/storage"
 	"github.com/joho/godotenv"
 	"github.com/oliveagle/jsonpath"
@@ -195,6 +196,7 @@ func callStravaAPI() (float64, error) {
 
 	// Convert total distance from meters to miles
 	totalDistanceMiles := totalDistance.(float64) * 0.000621371
+	emitLogToGoogleCloud("Strava total distance: "+strconv.FormatFloat(totalDistanceMiles, 'f', 2, 64)+" miles", "INFO")
 	return totalDistanceMiles, nil
 }
 
@@ -255,7 +257,7 @@ func summarizePelotonDistance(pelotonOutputFile string) (float64, error) {
 
 	result := map[string]float64{}
 	result["pelotonMiles"] = math.Round(totalDistance*100) / 100
-
+	emitLogToGoogleCloud("Peloton total distance: "+strconv.FormatFloat(result["pelotonMiles"], 'f', 2, 64)+" miles", "INFO")
 	return result["pelotonMiles"], nil
 }
 
@@ -333,7 +335,57 @@ func uploadFileToGCS(filename string, bucketName string) error {
 		return err
 	}
 
+	emitLogToGoogleCloud("File "+filename+" uploaded to bucket "+bucketName, "INFO")
 	log.Infof("File %s uploaded to bucket %s.", filename, bucketName)
+	return nil
+}
+
+// emitLogToGoogleCloud sends a log message to Google Cloud Logging
+func emitLogToGoogleCloud(message string, severity string) error {
+	ctx := context.Background()
+	projectId := os.Getenv("GOOGLE_CLOUD_PROJECT_ID")
+	//TODO: init the Google Cloud Logging client in the main function?
+	client, err := logging.NewClient(ctx, projectId)
+	if err != nil {
+		log.Error("Failed to create Google Cloud Logging client:", err)
+		return err
+	}
+	defer client.Close()
+
+	logName := os.Getenv("GOOGLE_LOGGING_BUCKET")
+	// Create a logger
+	logger := client.Logger(logName)
+
+	// Map severity string to logging severity
+	var logSeverity logging.Severity
+	switch severity {
+	case "DEBUG":
+		logSeverity = logging.Debug
+	case "INFO":
+		logSeverity = logging.Info
+	case "WARNING":
+		logSeverity = logging.Warning
+	case "ERROR":
+		logSeverity = logging.Error
+	case "CRITICAL":
+		logSeverity = logging.Critical
+	default:
+		logSeverity = logging.Default
+	}
+
+	// Write the log entry
+	logger.Log(logging.Entry{
+		Payload:  message,
+		Severity: logSeverity,
+	})
+
+	// Flush the logs to ensure they are sent
+	if err := client.Close(); err != nil {
+		log.Printf("Failed to flush logs: %v", err)
+		return err
+	}
+
+	log.Infof("Log message emitted to Google Cloud: %s", message)
 	return nil
 }
 
