@@ -196,7 +196,6 @@ func callStravaAPI() (float64, error) {
 
 	// Convert total distance from meters to miles
 	totalDistanceMiles := totalDistance.(float64) * 0.000621371
-	emitLogToGoogleCloud("Strava total distance: "+strconv.FormatFloat(totalDistanceMiles, 'f', 2, 64)+" miles", "INFO")
 	return totalDistanceMiles, nil
 }
 
@@ -257,7 +256,6 @@ func summarizePelotonDistance(pelotonOutputFile string) (float64, error) {
 
 	result := map[string]float64{}
 	result["pelotonMiles"] = math.Round(totalDistance*100) / 100
-	emitLogToGoogleCloud("Peloton total distance: "+strconv.FormatFloat(result["pelotonMiles"], 'f', 2, 64)+" miles", "INFO")
 	return result["pelotonMiles"], nil
 }
 
@@ -294,6 +292,10 @@ func generateTidbytJson(pelotonMiles float64, stravaMiles float64) {
 		log.Error("Error marshalling JSON:", err)
 		return
 	}
+
+	emitLogToGoogleCloud("Peloton total distance: "+strconv.FormatFloat(pelotonMiles, 'f', 2, 64)+" miles", "INFO")
+	emitLogToGoogleCloud("Strava total distance: "+strconv.FormatFloat(stravaMiles, 'f', 2, 64)+" miles", "INFO")
+	emitLogToGoogleCloud("Total distance: "+strconv.FormatFloat(totalMiles, 'f', 2, 64)+" miles", "INFO")
 
 	log.Infof("Generated Tidbyt JSON: %s", resultJSON)
 
@@ -373,10 +375,17 @@ func emitLogToGoogleCloud(message string, severity string) error {
 		logSeverity = logging.Default
 	}
 
+	hostname, err := os.Hostname()
+	if err != nil {
+		log.Error("Error getting hostname:", err)
+		hostname = "unknown"
+	}
+
 	// Write the log entry
 	logger.Log(logging.Entry{
 		Payload:  message,
 		Severity: logSeverity,
+		Labels:   map[string]string{"source": "miles.go", "host": hostname},
 	})
 
 	// Flush the logs to ensure they are sent
