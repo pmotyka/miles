@@ -1,4 +1,4 @@
-module example/hello
+module github.com/yourusername/miles
 
 go 1.24.0
 

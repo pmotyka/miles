@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"flag"
+	"fmt"
 	"io"
 	"math"
 	"net/http"
@@ -25,120 +26,189 @@ import (
 // Initialize the logger
 var log = logrus.New()
 
+// Config holds all configuration values
+type Config struct {
+	// Peloton settings
+	PelotonAPIBase    string
+	PelotonUserID     string
+	PelotonSessionID  string
+	PelotonTimezone   string
+	PelotonPlatform   string
+	PelotonAPIPath    string
+	PelotonOutputFile string
+
+	// Strava settings
+	StravaAPIBase      string
+	StravaAPIPath      string
+	StravaClientID     string
+	StravaClientSecret string
+	StravaRefreshToken string
+	StravaOAuthBase    string
+
+	// Google Cloud settings
+	GoogleCredentials    string
+	GoogleStorageBucket  string
+	GoogleLoggingBucket  string
+	GoogleCloudProjectID string
+
+	// Output settings
+	TidbytOutputFile string
+}
+
+// LoadConfig loads configuration from environment variables
+func LoadConfig() (*Config, error) {
+	if err := godotenv.Load(); err != nil {
+		log.Warn("No .env file found, using environment variables")
+	}
+
+	config := &Config{
+		PelotonAPIBase:       os.Getenv("PELOTON_API_BASE"),
+		PelotonUserID:        os.Getenv("PELOTON_USER_ID"),
+		PelotonSessionID:     os.Getenv("PELOTON_SESSION_ID"),
+		PelotonTimezone:      os.Getenv("PELOTON_TIMEZONE"),
+		PelotonPlatform:      os.Getenv("PELOTON_PLATFORM"),
+		PelotonAPIPath:       os.Getenv("PELOTON_API_PATH"),
+		PelotonOutputFile:    os.Getenv("PELOTON_OUTPUT_FILE"),
+		StravaAPIBase:        os.Getenv("STRAVA_API_BASE"),
+		StravaAPIPath:        os.Getenv("STRAVA_API_PATH"),
+		StravaClientID:       os.Getenv("STRAVA_CLIENT_ID"),
+		StravaClientSecret:   os.Getenv("STRAVA_CLIENT_SECRET"),
+		StravaRefreshToken:   os.Getenv("STRAVA_REFRESH_TOKEN"),
+		StravaOAuthBase:      os.Getenv("STRAVA_OAUTH_BASE"),
+		GoogleCredentials:    os.Getenv("GOOGLE_APPLICATION_CREDENTIALS"),
+		GoogleStorageBucket:  os.Getenv("GOOGLE_STORAGE_BUCKET"),
+		GoogleLoggingBucket:  os.Getenv("GOOGLE_LOGGING_BUCKET"),
+		GoogleCloudProjectID: os.Getenv("GOOGLE_CLOUD_PROJECT_ID"),
+		TidbytOutputFile:     os.Getenv("TIDBYT_OUTPUT_FILE"),
+	}
+
+	// Validate required fields
+	if config.PelotonOutputFile == "" {
+		config.PelotonOutputFile = "activities.csv"
+	}
+	if config.TidbytOutputFile == "" {
+		config.TidbytOutputFile = "miles.json"
+	}
+
+	return config, nil
+}
+
 func main() {
-	log.Info("Starting the main function")
-	// Capture the command line argument --force-refresh
+	log.Info("Starting miles aggregator")
+
 	forceRefresh := flag.Bool("force-refresh", false, "Force refresh the data from Peloton and Strava.")
 	flag.Parse()
 
-	// Load environment variables
-	if err := godotenv.Load(); err != nil {
-		log.Fatal("Error loading .env file")
+	config, err := LoadConfig()
+	if err != nil {
+		log.Fatal("Error loading configuration:", err)
 	}
 
-	pelotonOutputFile := os.Getenv("PELOTON_OUTPUT_FILE")
-	if *forceRefresh || isFileOlderThan24Hours(pelotonOutputFile) {
-		log.Infof("The file %s older than 24 hours or force refresh is enabled, refreshing data from Peloton.", pelotonOutputFile)
-		callPelotonAPI(pelotonOutputFile)
+	ctx := context.Background()
+	cloudLogger, err := NewCloudLogger(ctx)
+	if err != nil {
+		log.Warn("Failed to initialize cloud logging:", err)
+		cloudLogger = nil
 	} else {
-		log.Infof("The file %s is not older than 24 hours and force refresh is not enabled, not refreshing data from Peloton.", pelotonOutputFile)
+		defer cloudLogger.Close()
 	}
 
-	pelotonMiles, err := summarizePelotonDistance(pelotonOutputFile)
-	if err != nil {
-		log.Error("Error summarizing Peloton distance:", err)
-		return
-	}
-
-	stravaMiles, err := callStravaAPI()
-	if err != nil {
-		log.Error("Error calling Strava API:", err)
-		return
-	}
-
-	generateTidbytJson(pelotonMiles, stravaMiles)
-	googleStorageBucket := os.Getenv("GOOGLE_STORAGE_BUCKET")
-	tidbytOutputFile := os.Getenv("TIDBYT_OUTPUT_FILE")
-	if err := uploadFileToGCS(tidbytOutputFile, googleStorageBucket); err != nil {
-		log.Error("Error uploading file to GCS:", err)
+	if err := run(ctx, config, cloudLogger, *forceRefresh); err != nil {
+		log.Fatal("Application error:", err)
 	}
 }
 
+func run(ctx context.Context, config *Config, cloudLogger *CloudLogger, forceRefresh bool) error {
+	// Check if we need to refresh Peloton data
+	if forceRefresh || isFileOlderThan24Hours(config.PelotonOutputFile) {
+		log.Infof("Refreshing Peloton data (file: %s)", config.PelotonOutputFile)
+		if err := callPelotonAPI(config); err != nil {
+			return fmt.Errorf("failed to call Peloton API: %w", err)
+		}
+	} else {
+		log.Infof("Using cached Peloton data (file: %s)", config.PelotonOutputFile)
+	}
+
+	pelotonMiles, err := summarizePelotonDistance(config.PelotonOutputFile)
+	if err != nil {
+		return fmt.Errorf("failed to summarize Peloton distance: %w", err)
+	}
+
+	stravaMiles, err := callStravaAPI(config)
+	if err != nil {
+		return fmt.Errorf("failed to call Strava API: %w", err)
+	}
+
+	if err := generateTidbytJson(config, cloudLogger, pelotonMiles, stravaMiles); err != nil {
+		return fmt.Errorf("failed to generate Tidbyt JSON: %w", err)
+	}
+
+	if err := uploadFileToGCS(config.TidbytOutputFile, config.GoogleStorageBucket); err != nil {
+		return fmt.Errorf("failed to upload file to GCS: %w", err)
+	}
+
+	log.Info("Miles aggregation completed successfully")
+	return nil
+}
+
 // callPelotonAPI calls the Peloton API to get activities data and saves it as a CSV file
-func callPelotonAPI(pelotonOutputFile string) {
+func callPelotonAPI(config *Config) error {
 	log.Info("Calling the Peloton API.")
 
-	pelotonAPIBase := os.Getenv("PELOTON_API_BASE")
-	pelotonUserID := os.Getenv("PELOTON_USER_ID")
-	pelotonSessionID := os.Getenv("PELOTON_SESSION_ID")
-	pelotonTimezone := os.Getenv("PELOTON_TIMEZONE")
-	pelotonPlatform := os.Getenv("PELOTON_PLATFORM")
-	pelotonAPIPath := os.Getenv("PELOTON_API_PATH")
-
-	url := pelotonAPIBase + pelotonUserID + pelotonAPIPath + pelotonTimezone
+	url := config.PelotonAPIBase + config.PelotonUserID + config.PelotonAPIPath + config.PelotonTimezone
 
 	// Create a new request
 	req, err := http.NewRequest("GET", url, nil)
 	if err != nil {
-		log.Error("Error creating the request:", err)
-		return
+		return fmt.Errorf("error creating request: %w", err)
 	}
 
 	// Add the headers
-	req.Header.Add("platform", pelotonPlatform)
-	req.Header.Add("cookie", "peloton_session_id="+pelotonSessionID)
+	req.Header.Add("platform", config.PelotonPlatform)
+	req.Header.Add("cookie", "peloton_session_id="+config.PelotonSessionID)
 
-	// Make the request
-	client := &http.Client{}
+	// Make the request with timeout
+	client := &http.Client{Timeout: 30 * time.Second}
 	resp, err := client.Do(req)
 	if err != nil {
-		log.Error("Error calling the Peloton API:", err)
-		return
+		return fmt.Errorf("error calling Peloton API: %w", err)
 	}
 	defer resp.Body.Close()
 
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
-		log.Error("Error reading the response body:", err)
-		return
+		return fmt.Errorf("error reading response body: %w", err)
 	}
 
 	// Write the response body to a file
-	if err := os.WriteFile(pelotonOutputFile, body, 0644); err != nil {
-		log.Error("Error writing to file:", err)
-		return
+	if err := os.WriteFile(config.PelotonOutputFile, body, 0644); err != nil {
+		return fmt.Errorf("error writing to file: %w", err)
 	}
 
-	log.Infof("Activities data saved to %s.", pelotonOutputFile)
+	log.Infof("Activities data saved to %s.", config.PelotonOutputFile)
+	return nil
 }
 
 // callStravaAPI calls the Strava List Athlete Activities API and returns the total distance
-func callStravaAPI() (float64, error) {
+func callStravaAPI(config *Config) (float64, error) {
 	log.Info("Calling the Strava API.")
 
-	stravaAPIBase := os.Getenv("STRAVA_API_BASE")
-	stravaAPIPath := os.Getenv("STRAVA_API_PATH")
-	stravaClientID := os.Getenv("STRAVA_CLIENT_ID")
-	stravaClientSecret := os.Getenv("STRAVA_CLIENT_SECRET")
-	stravaRefreshToken := os.Getenv("STRAVA_REFRESH_TOKEN")
-	stravaOAuthBase := os.Getenv("STRAVA_OAUTH_BASE")
-
-	stravaURL := stravaAPIBase + stravaAPIPath
+	stravaURL := config.StravaAPIBase + config.StravaAPIPath
 
 	// Get a new access token using the refresh token
 	data := url.Values{}
-	data.Set("client_id", stravaClientID)
-	data.Set("client_secret", stravaClientSecret)
+	data.Set("client_id", config.StravaClientID)
+	data.Set("client_secret", config.StravaClientSecret)
 	data.Set("grant_type", "refresh_token")
-	data.Set("refresh_token", stravaRefreshToken)
+	data.Set("refresh_token", config.StravaRefreshToken)
 
-	req, err := http.NewRequest("POST", stravaOAuthBase, bytes.NewBufferString(data.Encode()))
+	req, err := http.NewRequest("POST", config.StravaOAuthBase, bytes.NewBufferString(data.Encode()))
 	if err != nil {
 		return 0, err
 	}
 	req.Header.Add("Content-Type", "application/x-www-form-urlencoded")
 
-	client := &http.Client{}
+	client := &http.Client{Timeout: 30 * time.Second}
 	resp, err := client.Do(req)
 	if err != nil {
 		return 0, err
@@ -184,6 +254,14 @@ func callStravaAPI() (float64, error) {
 	if err := json.Unmarshal(body, &responseData); err != nil {
 		log.Error("Error unmarshalling JSON:", err)
 		return 0, err
+	}
+
+	// Pretty print the full JSON response to stdout
+	prettyJSON, err := json.MarshalIndent(responseData, "", "  ")
+	if err != nil {
+		log.Error("Error pretty printing JSON:", err)
+	} else {
+		log.Infof("Full Strava API JSON response:\n%s", prettyJSON)
 	}
 
 	// Extract the total distance using jsonpath
@@ -260,13 +338,11 @@ func summarizePelotonDistance(pelotonOutputFile string) (float64, error) {
 }
 
 // generateTidbytJson creates the specified JSON structure
-func generateTidbytJson(pelotonMiles float64, stravaMiles float64) {
-	googleStorageBucket := os.Getenv("GOOGLE_STORAGE_BUCKET")
-	tidbytOutputFile := os.Getenv("TIDBYT_OUTPUT_FILE")
+func generateTidbytJson(config *Config, cloudLogger *CloudLogger, pelotonMiles float64, stravaMiles float64) error {
 	totalMiles := pelotonMiles + stravaMiles
 	data := map[string]interface{}{
-		"feed_url":    "https://storage.googleapis.com/" + googleStorageBucket + "/miles.json",
-		"title_image": "https://storage.googleapis.com/" + googleStorageBucket + "/bike.png",
+		"feed_url":    "https://storage.googleapis.com/" + config.GoogleStorageBucket + "/miles.json",
+		"title_image": "https://storage.googleapis.com/" + config.GoogleStorageBucket + "/bike.png",
 		"title_text":  "Bike Miles",
 		"data": []map[string]string{
 			{
@@ -289,19 +365,23 @@ func generateTidbytJson(pelotonMiles float64, stravaMiles float64) {
 
 	resultJSON, err := json.MarshalIndent(data, "", "  ")
 	if err != nil {
-		log.Error("Error marshalling JSON:", err)
-		return
+		return fmt.Errorf("error marshalling JSON: %w", err)
 	}
 
-	emitLogToGoogleCloud("Peloton total distance: "+strconv.FormatFloat(pelotonMiles, 'f', 2, 64)+" miles", "INFO")
-	emitLogToGoogleCloud("Strava total distance: "+strconv.FormatFloat(stravaMiles, 'f', 2, 64)+" miles", "INFO")
-	emitLogToGoogleCloud("Total distance: "+strconv.FormatFloat(totalMiles, 'f', 2, 64)+" miles", "INFO")
+	// Log to cloud if available
+	if cloudLogger != nil {
+		cloudLogger.Log("Peloton total distance: "+strconv.FormatFloat(pelotonMiles, 'f', 2, 64)+" miles", "INFO")
+		cloudLogger.Log("Strava total distance: "+strconv.FormatFloat(stravaMiles, 'f', 2, 64)+" miles", "INFO")
+		cloudLogger.Log("Total distance: "+strconv.FormatFloat(totalMiles, 'f', 2, 64)+" miles", "INFO")
+	}
 
 	log.Infof("Generated Tidbyt JSON: %s", resultJSON)
 
-	if err := os.WriteFile(tidbytOutputFile, resultJSON, 0644); err != nil {
-		log.Error("Error writing JSON to file:", err)
+	if err := os.WriteFile(config.TidbytOutputFile, resultJSON, 0644); err != nil {
+		return fmt.Errorf("error writing JSON to file: %w", err)
 	}
+
+	return nil
 }
 
 // uploadFileToGCS uploads a file to Google Cloud Storage
@@ -337,28 +417,53 @@ func uploadFileToGCS(filename string, bucketName string) error {
 		return err
 	}
 
-	emitLogToGoogleCloud("File "+filename+" uploaded to bucket "+bucketName, "INFO")
 	log.Infof("File %s uploaded to bucket %s.", filename, bucketName)
 	return nil
 }
 
-// emitLogToGoogleCloud sends a log message to Google Cloud Logging
-func emitLogToGoogleCloud(message string, severity string) error {
-	ctx := context.Background()
+// CloudLogger wraps Google Cloud Logging client for reuse
+type CloudLogger struct {
+	client   *logging.Client
+	logger   *logging.Logger
+	hostname string
+}
+
+// NewCloudLogger creates a new CloudLogger instance
+func NewCloudLogger(ctx context.Context) (*CloudLogger, error) {
 	projectId := os.Getenv("GOOGLE_CLOUD_PROJECT_ID")
-	//TODO: init the Google Cloud Logging client in the main function?
+	if projectId == "" {
+		return nil, errors.New("GOOGLE_CLOUD_PROJECT_ID not set")
+	}
+
 	client, err := logging.NewClient(ctx, projectId)
 	if err != nil {
-		log.Error("Failed to create Google Cloud Logging client:", err)
-		return err
+		return nil, err
 	}
-	defer client.Close()
 
 	logName := os.Getenv("GOOGLE_LOGGING_BUCKET")
-	// Create a logger
-	logger := client.Logger(logName)
+	if logName == "" {
+		logName = "miles" // default log name
+	}
 
-	// Map severity string to logging severity
+	hostname, err := os.Hostname()
+	if err != nil {
+		hostname = "unknown"
+	}
+
+	return &CloudLogger{
+		client:   client,
+		logger:   client.Logger(logName),
+		hostname: hostname,
+	}, nil
+}
+
+// Close closes the CloudLogger client
+func (cl *CloudLogger) Close() error {
+	return cl.client.Close()
+}
+
+// Log sends a log message to Google Cloud Logging
+func (cl *CloudLogger) Log(message string, severity string) {
 	var logSeverity logging.Severity
 	switch severity {
 	case "DEBUG":
@@ -375,27 +480,11 @@ func emitLogToGoogleCloud(message string, severity string) error {
 		logSeverity = logging.Default
 	}
 
-	hostname, err := os.Hostname()
-	if err != nil {
-		log.Error("Error getting hostname:", err)
-		hostname = "unknown"
-	}
-
-	// Write the log entry
-	logger.Log(logging.Entry{
+	cl.logger.Log(logging.Entry{
 		Payload:  message,
 		Severity: logSeverity,
-		Labels:   map[string]string{"source": "miles.go", "host": hostname},
+		Labels:   map[string]string{"source": "miles.go", "host": cl.hostname},
 	})
-
-	// Flush the logs to ensure they are sent
-	if err := client.Close(); err != nil {
-		log.Printf("Failed to flush logs: %v", err)
-		return err
-	}
-
-	log.Infof("Log message emitted to Google Cloud: %s", message)
-	return nil
 }
 
 // isFileOlderThan24Hours checks if the file is older than 24 hours
