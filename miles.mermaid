@@ -1,6 +1,55 @@
 graph TD
-    A[Golang Program] -->|Calls| B[Strava API]
-    A -->|Calls| C[Peloton API]
-    A -->|Generates| D[Output JSON File]
-    D -->|Stores| E[Google Cloud Storage]
-    E -->|Read by| F[Tidbyt]
+    %% Entry Point
+    A[main.go] -->|Loads| B[Config]
+    A -->|Initializes| C[CloudLogger]
+    A -->|Orchestrates| D[run function]
+    
+    %% Configuration
+    B -->|Environment Variables| E[.env file]
+    
+    %% Main Processing Flow
+    D -->|Creates| F[PelotonClient]
+    D -->|Creates| G[StravaClient]
+    D -->|Creates| H[TidbytGenerator]
+    D -->|Creates| I[StorageClient]
+    
+    %% Peloton Flow
+    F -->|Checks Cache| J{File Age > 24h?}
+    J -->|Yes| K[Fetch Activities]
+    J -->|No| L[Use Cached Data]
+    K -->|HTTP GET| M[Peloton API]
+    M -->|CSV Response| N[activities.csv]
+    L --> O[Summarize Distance]
+    N --> O
+    O -->|Returns| P[Peloton Miles]
+    
+    %% Strava Flow
+    G -->|Refresh Token| Q[OAuth2 Token]
+    Q -->|Bearer Auth| R[Strava API]
+    R -->|JSON Response| S[YTD Stats]
+    S -->|Extract & Convert| T[Strava Miles]
+    
+    %% JSON Generation
+    H -->|Combines Data| U[Generate JSON]
+    P --> U
+    T --> U
+    U -->|Creates| V[miles.json]
+    
+    %% Cloud Operations
+    I -->|Uploads| W[Google Cloud Storage]
+    V --> W
+    C -->|Logs Events| X[Google Cloud Logging]
+    
+    %% Final Output
+    W -->|Serves| Y[Tidbyt Device]
+    
+    %% Styling
+    classDef apiClass fill:#e1f5fe
+    classDef clientClass fill:#f3e5f5
+    classDef storageClass fill:#e8f5e8
+    classDef configClass fill:#fff3e0
+    
+    class M,R apiClass
+    class F,G,H,I clientClass
+    class W,X storageClass
+    class B,E configClass

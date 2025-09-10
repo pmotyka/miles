@@ -62,6 +62,11 @@ main()
       └── StorageClient.UploadFile()
 ```
 
+### Architecture Diagrams
+
+- **`miles.mermaid`** - Detailed data flow showing the complete process from API calls to Tidbyt display
+- **`components.mermaid`** - Component structure showing the modular architecture and dependencies
+
 ### Error Handling
 
 All functions return errors that are properly wrapped with context using `fmt.Errorf()`. The main function handles all errors and logs them appropriately.

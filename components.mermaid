@@ -1,0 +1,51 @@
+graph LR
+    %% Core Components
+    subgraph "Application Layer"
+        A[main.go<br/>Entry Point]
+        B[config.go<br/>Configuration]
+    end
+    
+    subgraph "API Clients"
+        C[peloton.go<br/>PelotonClient]
+        D[strava.go<br/>StravaClient]
+    end
+    
+    subgraph "Data Processing"
+        E[tidbyt.go<br/>TidbytGenerator]
+        F[utils.go<br/>Utilities]
+    end
+    
+    subgraph "Cloud Services"
+        G[storage.go<br/>StorageClient]
+        H[logger.go<br/>CloudLogger]
+    end
+    
+    %% Dependencies
+    A --> B
+    A --> C
+    A --> D
+    A --> E
+    A --> G
+    A --> H
+    
+    C --> F
+    E --> F
+    
+    %% External Services
+    C -.->|HTTP| I[Peloton API]
+    D -.->|HTTP| J[Strava API]
+    G -.->|Upload| K[Google Cloud Storage]
+    H -.->|Logs| L[Google Cloud Logging]
+    
+    %% Styling
+    classDef appLayer fill:#e3f2fd
+    classDef apiLayer fill:#f3e5f5
+    classDef dataLayer fill:#e8f5e8
+    classDef cloudLayer fill:#fff3e0
+    classDef external fill:#ffebee
+    
+    class A,B appLayer
+    class C,D apiLayer
+    class E,F dataLayer
+    class G,H cloudLayer
+    class I,J,K,L external
