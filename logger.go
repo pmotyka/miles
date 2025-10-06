@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 
 	"cloud.google.com/go/logging"
@@ -22,9 +23,14 @@ func NewCloudLogger(ctx context.Context) (*CloudLogger, error) {
 		return nil, errors.New("GOOGLE_CLOUD_PROJECT_ID not set")
 	}
 
+	// Check if credentials are properly configured
+	if err := validateGoogleCredentials(); err != nil {
+		return nil, fmt.Errorf("Google Cloud credentials validation failed: %w", err)
+	}
+
 	client, err := logging.NewClient(ctx, projectId)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("failed to create logging client: %w", err)
 	}
 
 	logName := os.Getenv("GOOGLE_LOGGING_BUCKET")
@@ -72,4 +78,19 @@ func (cl *CloudLogger) Log(message string, severity string) {
 		Severity: logSeverity,
 		Labels:   map[string]string{"source": "miles", "host": cl.hostname},
 	})
+}
+
+// validateGoogleCredentials checks if Google Cloud credentials are properly configured
+func validateGoogleCredentials() error {
+	// Check for service account key file
+	if credFile := os.Getenv("GOOGLE_APPLICATION_CREDENTIALS"); credFile != "" {
+		if _, err := os.Stat(credFile); err != nil {
+			return fmt.Errorf("credentials file not found: %s", credFile)
+		}
+		return nil
+	}
+
+	// Check for other authentication methods (ADC, Workload Identity, etc.)
+	// These are automatically detected by the Google Cloud client libraries
+	return nil
 }

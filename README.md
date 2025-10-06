@@ -21,6 +21,7 @@ A Go application that aggregates cycling miles from Peloton and Strava APIs to d
 2. Fill in your API credentials in `.env`
 
 3. Set up Google Cloud credentials:
+   - See `GOOGLE_CLOUD_SETUP.md` for detailed instructions
    - Create a service account with Storage and Logging permissions
    - Download the JSON key file as `google_cloud.json`
 
