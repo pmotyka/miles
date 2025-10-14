@@ -19,9 +19,34 @@ A Go application that aggregates Peloton and Strava activity data, generates a s
 
 ## Configuration
 Set the following environment variables (or use a `.env` file):
-- `PELOTON_USER`, `PELOTON_PASS`, `PELOTON_SESSION_ID`, etc.
-- `STRAVA_CLIENT_ID`, `STRAVA_CLIENT_SECRET`, `STRAVA_REFRESH_TOKEN`, etc.
-- `GOOGLE_APPLICATION_CREDENTIALS` (for GCP access)
+
+### Peloton
+- `PELOTON_API_BASE`
+- `PELOTON_PLATFORM`
+- `PELOTON_API_PATH`
+- `PELOTON_USER_ID`
+- `PELOTON_SESSION_ID`
+- `PELOTON_TIMEZONE`
+- `PELOTON_OUTPUT_FILE`
+
+### Strava
+- `STRAVA_API_BASE`
+- `STRAVA_OAUTH_BASE`
+- `STRAVA_REFRESH_TOKEN`
+- `STRAVA_API_PATH`
+- `STRAVA_API_GOALS_PATH`
+- `STRAVA_CLIENT_ID`
+- `STRAVA_CLIENT_SECRET`
+
+### Google Cloud
+- `GOOGLE_APPLICATION_CREDENTIALS`
+- `GOOGLE_STORAGE_BUCKET`
+- `GOOGLE_LOGGING_BUCKET`
+- `GOOGLE_CLOUD_PROJECT_ID`
+
+### Tidbyt
+- `TIDBYT_OUTPUT_FILE`
+- `TIDBYT_OUTPUT_FILE2`
 
 ## Usage
 ```sh
