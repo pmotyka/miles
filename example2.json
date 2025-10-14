@@ -1,0 +1,22 @@
+{
+    "data": [
+      {
+        "color": "FF0000",
+        "title": "Goal",
+        "value": "3000"
+      },
+      {
+        "color": "FFA500",
+        "title": "Progress",
+        "value": "xxxx-xx%"
+      },
+      {
+        "color": "66FF00",
+        "title": "Remaining",
+        "value": "xxxx-xx%"
+      }
+    ],
+    "feed_url": "https://storage.googleapis.com/pmotyka-stuff/miles.json",
+    "title_image": "https://storage.googleapis.com/pmotyka-stuff/bike.png",
+    "title_text": "Bike Miles"
+  }

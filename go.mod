@@ -1,4 +1,4 @@
-module github.com/yourusername/miles
+module github.com/pmotyka/miles
 
 go 1.24.0
 

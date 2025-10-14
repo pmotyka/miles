@@ -1,0 +1,22 @@
+{
+    "data": [
+      {
+        "color": "FF0000",
+        "title": "Peloton",
+        "value": "282-31%"
+      },
+      {
+        "color": "FFA500",
+        "title": "Strava",
+        "value": "642-69%"
+      },
+      {
+        "color": "66FF00",
+        "title": "Total",
+        "value": "925"
+      }
+    ],
+    "feed_url": "https://storage.googleapis.com/pmotyka-stuff/miles.json",
+    "title_image": "https://storage.googleapis.com/pmotyka-stuff/bike.png",
+    "title_text": "Bike Miles"
+  }
