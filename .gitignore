@@ -31,6 +31,8 @@ google_cloud.json
 # output files
 activities.csv
 miles.json
+mileage-progress.png
+strava-activities.json
 miles
 miles-linux
 
